@@ -1,0 +1,43 @@
+plugins {
+    id 'java'
+}
+
+group = 'cn.mcyyt'
+version = '1.0.3'
+description = 'Server Joiner Addon for ScreamingBedwars - Visit mc.mcyyt.cn for more info'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // 离线构建: 依赖都放在 lib/ 下
+    compileOnly files(
+            'lib/BedWars-API-0.2.42.2.jar',
+            'lib/spigot-api-1.12.2.jar'
+    )
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.withType(JavaCompile) {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:none']
+    if (JavaVersion.current().isJava9Compatible()) {
+        options.release = 8
+    }
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    filesMatching('plugin.yml') {
+        expand(version: project.version)
+    }
+}
+
+jar {
+    archiveFileName = "SBedwarsServerJoiner-${project.version}.jar"
+}

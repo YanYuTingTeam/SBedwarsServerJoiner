@@ -1,0 +1,19 @@
+name: SBedwarsServerJoiner
+version: '${version}'
+main: cn.mcyyt.sbedwarsserverjoiner.Main
+author: NanChi765
+description: Server Joiner Addon for ScreamingBedwars - Visit mc.mcyyt.cn for more info
+depend:
+  - BedWars
+commands:
+  sbwjoin:
+    description: 打开 ScreamingBedwars 管理员房间选择列表或加入指定房间
+    aliases:
+      - sjoin
+      - bwlist
+      - serverjoiner
+    usage: /sbwjoin [quick|join <地图>|lobby|reload]
+permissions:
+  sbedwarsserverjoiner.admin:
+    description: 管理员通过 /server 进服时进入大厅旁观并弹出房间选择列表
+    default: op

@@ -1,0 +1,233 @@
+package cn.mcyyt.sbedwarsserverjoiner;
+
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+import org.screamingsandals.bedwars.api.BedwarsAPI;
+import org.screamingsandals.bedwars.api.RunningTeam;
+import org.screamingsandals.bedwars.api.game.Game;
+import org.screamingsandals.bedwars.api.game.GameStatus;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * /sbwjoin [quick|join <地图>|lobby|reload]
+ */
+public class JoinCommand implements CommandExecutor, TabCompleter {
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
+            if (!sender.isOp() && !sender.hasPermission(Config.adminPermission)) {
+                sender.sendMessage(Config.message("no-permission", "&c你没有权限使用这个命令"));
+                return true;
+            }
+            Config.load();
+            sender.sendMessage(Config.message("reloaded", "&a配置已重新加载"));
+            return true;
+        }
+
+        if (!(sender instanceof Player)) {
+            sender.sendMessage(Config.color(Config.prefix + "&c该命令只能由玩家执行"));
+            return true;
+        }
+        Player player = (Player) sender;
+        if (!JoinListener.isAdmin(player)) {
+            player.sendMessage(Config.message("no-permission", "&c你没有权限使用这个命令"));
+            return true;
+        }
+
+        if (args.length == 0 || args[0].equalsIgnoreCase("list")) {
+            ChatMenu.send(player);
+            return true;
+        }
+
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (sub.equals("lobby")) {
+            leaveCurrentGameQuietly(player);
+            JoinListener.sendToLobbyAndShowMenu(player);
+            player.sendMessage(Config.message("teleported-lobby", "&a已返回大厅世界 &f{world}")
+                    .replace("{world}", Config.lobbyWorld));
+            return true;
+        }
+
+        if (sub.equals("quick")) {
+            Game best = findBestQuickJoinGame();
+            if (best == null) {
+                player.sendMessage(Config.message("no-quick-game", "&c当前没有可快速加入的等待中房间"));
+                return true;
+            }
+            joinOrSpectate(player, best);
+            return true;
+        }
+
+        if (sub.equals("join") && args.length >= 2) {
+            StringBuilder nameBuilder = new StringBuilder();
+            for (int i = 1; i < args.length; i++) {
+                if (i > 1) {
+                    nameBuilder.append(' ');
+                }
+                nameBuilder.append(args[i]);
+            }
+            String gameName = nameBuilder.toString();
+            Game target = findGame(gameName);
+            if (target == null) {
+                player.sendMessage(Config.message("game-not-found", "&c找不到房间: &f{game}")
+                        .replace("{game}", gameName));
+                return true;
+            }
+            joinOrSpectate(player, target);
+            return true;
+        }
+
+        ChatMenu.send(player);
+        return true;
+    }
+
+    private void joinOrSpectate(Player player, Game game) {
+        JoinListener.allowManualJoin(player.getUniqueId());
+        GameStatus status = game.getStatus();
+
+        if (status == GameStatus.WAITING) {
+            leaveCurrentGameQuietly(player);
+            player.setGameMode(GameMode.SURVIVAL);
+            player.sendMessage(Config.message("joining", "&a正在加入房间 &f{game}...")
+                    .replace("{game}", game.getName()));
+            game.joinToGame(player);
+            return;
+        }
+
+        if (status == GameStatus.RUNNING) {
+            leaveCurrentGameQuietly(player);
+            // 若该地图开启了中途观战则直接通过 SBW 加入为观战者; 否则切旁观者直接传到该地图观战点
+            boolean joinedViaApi = false;
+            try {
+                if (game.getOriginalOrInheritedSpectatorJoin()) {
+                    game.joinToGame(player);
+                    joinedViaApi = true;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (!joinedViaApi) {
+                Location spec = resolveSpectateLocation(game);
+                player.setGameMode(GameMode.SPECTATOR);
+                if (spec != null && spec.getWorld() != null) {
+                    player.teleport(spec);
+                }
+            }
+            player.sendMessage(Config.message("spectating", "&a已以观战者身份进入房间 &f{game}")
+                    .replace("{game}", game.getName()));
+            return;
+        }
+
+        player.sendMessage(Config.message("game-stopped", "&c房间 &f{game} &c当前已停止或正在重置中, 无法加入")
+                .replace("{game}", game.getName()));
+    }
+
+    private Location resolveSpectateLocation(Game game) {
+        Location spec = game.getSpectatorSpawn();
+        if (spec != null && spec.getWorld() != null) {
+            return spec;
+        }
+        try {
+            for (RunningTeam team : game.getRunningTeams()) {
+                if (team != null && team.getTeamSpawn() != null) {
+                    return team.getTeamSpawn();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (game.getGameWorld() != null) {
+            return game.getGameWorld().getSpawnLocation();
+        }
+        return null;
+    }
+
+    private void leaveCurrentGameQuietly(Player player) {
+        try {
+            Game current = BedwarsAPI.getInstance().getGameOfPlayer(player);
+            if (current != null) {
+                current.leaveFromGame(player);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Game findBestQuickJoinGame() {
+        Game best = null;
+        int bestPlayers = -1;
+        try {
+            for (Game game : BedwarsAPI.getInstance().getGames()) {
+                if (game == null || game.getStatus() != GameStatus.WAITING) {
+                    continue;
+                }
+                int players = game.countConnectedPlayers();
+                if (players >= game.getMaxPlayers()) {
+                    continue;
+                }
+                if (players > bestPlayers) {
+                    bestPlayers = players;
+                    best = game;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return best;
+    }
+
+    private Game findGame(String name) {
+        try {
+            Game exact = BedwarsAPI.getInstance().getGameByName(name);
+            if (exact != null) {
+                return exact;
+            }
+            for (Game game : BedwarsAPI.getInstance().getGames()) {
+                if (game != null && game.getName().equalsIgnoreCase(name)) {
+                    return game;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (!sender.isOp() && !sender.hasPermission(Config.adminPermission)) {
+            return Collections.emptyList();
+        }
+        if (args.length == 1) {
+            List<String> subs = Arrays.asList("quick", "join", "lobby", "list", "reload");
+            List<String> res = new ArrayList<>();
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            for (String s : subs) {
+                if (s.startsWith(prefix)) {
+                    res.add(s);
+                }
+            }
+            return res;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("join")) {
+            List<String> res = new ArrayList<>();
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            try {
+                for (Game game : BedwarsAPI.getInstance().getGames()) {
+                    if (game != null && game.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) {
+                        res.add(game.getName());
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+        return Collections.emptyList();
+    }
+}
