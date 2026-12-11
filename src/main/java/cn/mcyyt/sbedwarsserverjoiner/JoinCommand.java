@@ -97,7 +97,14 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
         GameStatus status = game.getStatus();
 
         if (status == GameStatus.WAITING) {
-            leaveCurrentGameQuietly(player);
+            Game current = getCurrentGame(player);
+            if (current != null && current.getName().equalsIgnoreCase(game.getName())) {
+                player.sendMessage(Config.message("already-in-game", "&e你已经在房间 &f{game} &e中了")
+                        .replace("{game}", game.getName()));
+                return;
+            }
+            // 不先调用 leaveFromGame(player), 直接调用 game.joinToGame(player) 让 SBW 内部 atomic 切房,
+            // 避免 leaveFromGame -> changeGame(null) -> BungeeUtils.movePlayerToBungeeServer 踢人!
             player.setGameMode(GameMode.SURVIVAL);
             player.sendMessage(Config.message("joining", "&a正在加入房间 &f{game}...")
                     .replace("{game}", game.getName()));
@@ -106,8 +113,13 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
         }
 
         if (status == GameStatus.RUNNING) {
-            leaveCurrentGameQuietly(player);
-            // 若该地图开启了中途观战则直接通过 SBW 加入为观战者; 否则切旁观者直接传到该地图观战点
+            Game current = getCurrentGame(player);
+            if (current != null && current.getName().equalsIgnoreCase(game.getName())) {
+                player.sendMessage(Config.message("already-in-game", "&e你已经在房间 &f{game} &e中了")
+                        .replace("{game}", game.getName()));
+                return;
+            }
+            // 若该地图开启了中途观战则直接通过 SBW 加入为观战者(同样不先 leaveFromGame); 否则静默退出当前房间并切旁观传送
             boolean joinedViaApi = false;
             try {
                 if (game.getOriginalOrInheritedSpectatorJoin()) {
@@ -117,6 +129,7 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
             } catch (Throwable ignored) {
             }
             if (!joinedViaApi) {
+                leaveCurrentGameQuietly(player);
                 Location spec = resolveSpectateLocation(game);
                 player.setGameMode(GameMode.SPECTATOR);
                 if (spec != null && spec.getWorld() != null) {
@@ -151,17 +164,50 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
         return null;
     }
 
+    private Game getCurrentGame(Player player) {
+        try {
+            return BedwarsAPI.getInstance().getGameOfPlayer(player);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private void leaveCurrentGameQuietly(Player player) {
         try {
             Game current = BedwarsAPI.getInstance().getGameOfPlayer(player);
             if (current != null) {
+                JoinListener.protectFromBungeeKick(player.getUniqueId());
                 current.leaveFromGame(player);
+                // 立即取消 leaveFromGame 在 Bungee 模式下排队的跨服传送/踢出任务(BungeeUtils$1)与重连任务(GamePlayer$1)
+                JoinListener.cancelBedwarsTasksForPlayer(
+                        player,
+                        "org.screamingsandals.bedwars.utils.BungeeUtils$",
+                        "org.screamingsandals.bedwars.game.GamePlayer$"
+                );
             }
         } catch (Throwable ignored) {
         }
     }
 
+    public static boolean quickJoinForMatch(Player player) {
+        if (player == null || !player.isOnline()) {
+            return false;
+        }
+        Game best = findBestQuickJoinGameStatic();
+        if (best == null) {
+            return false;
+        }
+        JoinListener.allowManualJoin(player.getUniqueId());
+        player.setGameMode(GameMode.SURVIVAL);
+        best.joinToGame(player);
+        return true;
+    }
+
     private Game findBestQuickJoinGame() {
+        return findBestQuickJoinGameStatic();
+    }
+
+    private static Game findBestQuickJoinGameStatic() {
         Game best = null;
         int bestPlayers = -1;
         try {

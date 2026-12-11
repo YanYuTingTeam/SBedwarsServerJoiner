@@ -28,7 +28,9 @@ public class Main extends JavaPlugin {
         }
 
         Config.load();
-        Bukkit.getPluginManager().registerEvents(new JoinListener(), this);
+        JoinListener joinListener = new JoinListener();
+        Bukkit.getPluginManager().registerEvents(joinListener, this);
+        Bukkit.getMessenger().registerIncomingPluginChannel(this, "BungeeCord", joinListener);
 
         if (getCommand("sbwjoin") != null) {
             JoinCommand executor = new JoinCommand();
@@ -41,6 +43,7 @@ public class Main extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        Bukkit.getMessenger().unregisterIncomingPluginChannel(this, "BungeeCord");
         JoinListener.clear();
         getLogger().info("SBedwarsServerJoiner 已卸载");
     }

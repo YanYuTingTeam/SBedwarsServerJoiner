@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'cn.mcyyt'
-version = '1.0.3'
+version = '1.0.6'
 description = 'Server Joiner Addon for ScreamingBedwars - Visit mc.mcyyt.cn for more info'
 
 repositories {

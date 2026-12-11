@@ -27,6 +27,9 @@ public final class Config {
     public static long delayTicks = 3L;
     public static boolean blockAutoJoin = true;
 
+    public static String joinMessageMode = "none";
+    public static String quitMessageMode = "none";
+
     public static String menuHeader = "&6请选择你要加入的游戏:";
     public static String quickJoinText = "&c[快速加入]";
     public static List<String> quickJoinHover = Arrays.asList("&c点击快速加入", "&7自动加入人数最多的等待中房间");
@@ -72,6 +75,9 @@ public final class Config {
         spectatorMode = cfg.getBoolean("lobby.spectator-mode", true);
         delayTicks = Math.max(1L, cfg.getLong("lobby.delay-ticks", 3L));
         blockAutoJoin = cfg.getBoolean("lobby.block-auto-join", true);
+
+        joinMessageMode = cfg.getString("join-quit-message.join", "none").trim().toLowerCase();
+        quitMessageMode = cfg.getString("join-quit-message.quit", "none").trim().toLowerCase();
 
         menuHeader = cfg.getString("menu.header", "&6请选择你要加入的游戏:");
         quickJoinText = cfg.getString("menu.quick-join", "&c[快速加入]");

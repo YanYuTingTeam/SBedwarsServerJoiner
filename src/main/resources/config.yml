@@ -21,6 +21,15 @@ lobby:
   # 拦截 ScreamingBedWars 在进服瞬间对管理员的自动分房
   block-auto-join: true
 
+# 玩家进服/退服左下角原版广播消息控制(防止多地图子服互相刷屏)
+# 可选模式:
+#   none       -> 完全关闭进服/退服广播消息(默认)
+#   same-world -> 仅同世界玩家可见
+#   default    -> 保持服务器默认全服广播
+join-quit-message:
+  join: 'none'
+  quit: 'none'
+
 # 聊天栏房间列表样式
 menu:
   header: '&6请选择你要加入的游戏:'
