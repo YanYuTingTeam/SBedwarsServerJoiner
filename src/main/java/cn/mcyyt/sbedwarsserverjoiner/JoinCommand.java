@@ -8,9 +8,12 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.screamingsandals.bedwars.api.BedwarsAPI;
+import org.screamingsandals.bedwars.api.InGameConfigBooleanConstants;
 import org.screamingsandals.bedwars.api.RunningTeam;
 import org.screamingsandals.bedwars.api.game.Game;
 import org.screamingsandals.bedwars.api.game.GameStatus;
+
+import java.lang.reflect.Method;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -119,14 +122,27 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
                         .replace("{game}", game.getName()));
                 return;
             }
-            // 若该地图开启了中途观战则直接通过 SBW 加入为观战者(同样不先 leaveFromGame); 否则静默退出当前房间并切旁观传送
+            // 通过 SBW 原生观战接口加入(即使全局 allow-spectator-join 为 false，也临时在内存中放行管理员本次加入并立即还原),
+            // 这样管理员会正式进入 game.getPlayers()，Tab 列表、玩家可见性、计分板与观战功能全部正常!
             boolean joinedViaApi = false;
+            InGameConfigBooleanConstants previousSpectatorJoin = null;
+            boolean temporarilyOverridden = false;
             try {
+                if (!game.getOriginalOrInheritedSpectatorJoin()) {
+                    previousSpectatorJoin = game.getSpectatorJoin();
+                    if (setSpectatorJoin(game, InGameConfigBooleanConstants.TRUE)) {
+                        temporarilyOverridden = true;
+                    }
+                }
                 if (game.getOriginalOrInheritedSpectatorJoin()) {
                     game.joinToGame(player);
                     joinedViaApi = true;
                 }
             } catch (Throwable ignored) {
+            } finally {
+                if (temporarilyOverridden && previousSpectatorJoin != null) {
+                    setSpectatorJoin(game, previousSpectatorJoin);
+                }
             }
             if (!joinedViaApi) {
                 leaveCurrentGameQuietly(player);
@@ -143,6 +159,19 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
 
         player.sendMessage(Config.message("game-stopped", "&c房间 &f{game} &c当前已停止或正在重置中, 无法加入")
                 .replace("{game}", game.getName()));
+    }
+
+    private static boolean setSpectatorJoin(Game game, InGameConfigBooleanConstants value) {
+        if (game == null || value == null) {
+            return false;
+        }
+        try {
+            Method m = game.getClass().getMethod("setSpectatorJoin", InGameConfigBooleanConstants.class);
+            m.invoke(game, value);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private Location resolveSpectateLocation(Game game) {
@@ -208,7 +237,7 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
     }
 
     private static Game findBestQuickJoinGameStatic() {
-        Game best = null;
+        List<Game> tied = new ArrayList<>();
         int bestPlayers = -1;
         try {
             for (Game game : BedwarsAPI.getInstance().getGames()) {
@@ -221,12 +250,21 @@ public class JoinCommand implements CommandExecutor, TabCompleter {
                 }
                 if (players > bestPlayers) {
                     bestPlayers = players;
-                    best = game;
+                    tied.clear();
+                    tied.add(game);
+                } else if (players == bestPlayers) {
+                    tied.add(game);
                 }
             }
         } catch (Throwable ignored) {
         }
-        return best;
+        if (tied.isEmpty()) {
+            return null;
+        }
+        if (tied.size() == 1) {
+            return tied.get(0);
+        }
+        return tied.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(tied.size()));
     }
 
     private Game findGame(String name) {
